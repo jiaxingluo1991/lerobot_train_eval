@@ -1,0 +1,59 @@
+# pick_cube 正式训练：145 episodes / 50265 帧，frozen VLM + expert-only。
+#
+# 数据规模（~/workspace/datasets/lerobot/pick_cube/meta/info.json）：
+#   episodes 145，frames 50265，fps 25；episode 长度 min 218 / max 447 / 均值 347 帧。
+#
+# 为什么是 120000 步：采样是 shuffle=True 的有放回随机抽（lerobot_train.py:352-356），
+# 所以「训练步数」不等于「把数据看一遍」。按 coupon-collector 算：
+#   20000 步 → 帧覆盖率 32.8%（每个 episode 平均只看到约四成帧）
+#   120000 步 → 帧覆盖率 90.8%
+# episode 维度上 20000 步就已经全覆盖（E·H_E ≈ 806 次抽样即可，20000 是它的 25 倍），
+# 所以之前 loss 卡在 0.1 附近不是步数不够，是每次只看到约三分之一的帧。
+# 注意帧覆盖率对短 episode 略低（长度分布：5% 分位 320 帧，95% 分位 432 帧）。
+
+model:
+  local_dir: ~/workspace/models/pi05_base
+
+dataset:
+  repo_id: pick_cube
+  root: ~/workspace/datasets/lerobot/pick_cube
+
+output:
+  dir: ~/workspace/outputs/pick_cube_debug   # 放大盘，别用仓库内路径（见 README 磁盘一节）
+  job_name: pick_cube_debug
+
+train:
+  batch_size: 1       # 16GB + expert-only，从 1 起步
+  steps: 120000          # ≈ 12 万步，实测 2.69 step/s → 约 12.3 小时
+  save_freq: 5000        # 24 个 checkpoint；keep_last_checkpoints=3 边训边删，稳态 27GB
+  log_freq: 10
+  num_workers: 4
+  seed: 1000
+  keep_last_checkpoints: 3   # 只保留最近 3 个，见 pi05_expert_only.yaml 注释
+
+policy:
+  device: cuda
+  train_expert_only: true
+  gradient_checkpointing: true
+  dtype: bfloat16
+  compile_model: false   # 调试阶段先关，编译时间不划算
+
+wandb:
+  enable: true
+  project: lerobot-pi05
+  # entity: 留空则用登录账号的 default_entity（已 wandb login，见 README）
+  disable_artifact: true   # 只关权重上传（几 GB 一个），loss/lr 等指标照常同步
+
+# scheduler 必须显式给 scheduler_decay_steps，否则 120000 步里后 9 万步 lr 不动。
+#
+# PI05Config 默认 scheduler_warmup_steps=1000 / scheduler_decay_steps=30000
+# （configuration_pi05.py:94-95），而自动缩放（schedulers.py:99）只在
+# num_training_steps < num_decay_steps 时触发。上个 20000 步的跑确实触发了：
+#   "num_training_steps (20000) < num_decay_steps (30000). Scaling warmup: 1000 → 666,
+#    decay: 30000 → 20000"
+# 120000 > 30000，这个分支不进，cosine 在 30000 步就降到 decay_lr=2.5e-6，
+# 之后 cosine_decay_schedule 里 `step = min(current_step, actual_decay_steps)`
+# （schedulers.py:121）把它钉死在地板——step 30000→120000 这 9 万步 lr 恒定。
+# 给成 120000 才是真正的 12 万步余弦衰减；warmup 保持 1000 步不变。
+extra_args:
+  - --policy.scheduler_decay_steps=120000

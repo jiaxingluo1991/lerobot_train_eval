@@ -1,0 +1,58 @@
+# pi0.5 微调：冻结 VLM、只训动作专家
+# RTX 5070 Ti / 16GB 可行配置
+#
+# 用法：
+#   python scripts/train.py configs/pi05_expert_only.yaml
+#   python scripts/train.py configs/pi05_expert_only.yaml --dry-run
+#   python scripts/train.py configs/pi05_expert_only.yaml --resume
+
+model:
+  # 本地优先：传目录时 lerobot 走 os.path.isdir() 分支直接读盘，不联网
+  # （pretrained.py:110）。本地没有才填 hub_id。
+  local_dir: ~/workspace/models/pi05_base
+  # hub_id: lerobot/pi05_base
+
+dataset:
+  # repo_id 是数据集名，root 是它的父目录之外的完整路径
+  repo_id: CHANGE_ME
+  root: ~/workspace/datasets/CHANGE_ME
+
+output:
+  dir: ./outputs/pi05_expert_only
+  job_name: pi05_expert_only
+
+train:
+  # v0.4.4 无梯度累积，batch_size 是控制显存的唯一手段，从 1 起步
+  batch_size: 1
+  steps: 3000
+  save_freq: 500
+  log_freq: 100
+  num_workers: 4
+  seed: 1000
+  # lerobot 本身不做数量上限（save_freq 只控制间隔，存了就一直留着），
+  # keep_last_checkpoints 是 launcher 自己加的清理：每存完一个新 checkpoint，
+  # 只保留最近 N 个（含 last 指向的那个），旧的直接删掉。设 0 或不写 = 不清理。
+  keep_last_checkpoints: 3
+
+policy:
+  device: cuda
+
+  # ↓ 这三个是 16GB 的必需开关，lerobot 默认全是关的（会被 preflight 强制校验）
+  train_expert_only: true        # 默认 false：冻结整个 VLM(2.8B)，只训 expert(0.3B)
+  gradient_checkpointing: true   # 默认 false：打在 language_model/vision_tower/gemma_expert 三处
+  dtype: bfloat16                # 默认 float32：省一半显存
+
+  # torch.compile：首次编译较慢，先关着，跑通后再试
+  compile_model: false
+
+wandb:
+  enable: true
+  project: lerobot-pi05
+  # entity: 留空则用登录账号的 default_entity（已 wandb login，见 README）
+  disable_artifact: true   # 只关权重上传（几 GB 一个），loss/lr 等指标照常同步
+
+# 逃生口：这里的字符串原样追加到 lerobot-train 命令末尾，
+# 用于传本模板没覆盖的任何 lerobot flag。
+extra_args: []
+  # - --policy.optimizer_lr=2.5e-5
+  # - --policy.normalization_mapping={"ACTION":"MEAN_STD","STATE":"MEAN_STD","VISUAL":"IDENTITY"}

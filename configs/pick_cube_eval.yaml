@@ -1,0 +1,81 @@
+# pi0.5 真机推理配置：拿训练产出的 checkpoint 驱动真机，rollout 自动存成数据集。
+#
+# 相机配置本项目和 lerobot_data_collect 是两台不同的机器/环境，配置不共享。
+# 先用 lerobot_data_collect/scripts/check_cameras.py 探测出实际的 index_or_path，
+# 再照着它的 config/cameras.json 格式填下面 robot.cameras（字段名和 lerobot 的
+# OpenCVCameraConfig 一致，不用转换，只是不能跨项目直接引用文件）。
+
+policy:
+  # 训练产出的 checkpoint，本地优先
+  local_dir: ~/workspace/outputs/pick_cube_debug/checkpoints/last/pretrained_model
+  device: cuda
+
+robot:
+  type: so101_follower
+  port: /dev/ttyACM1          # 操作臂（在另一个项目里用过确认是 ACM1）
+  id: so101_main               # 必须和标定文件名一致！
+                               # lerobot 按 calibration_dir/{id}.json 找标定（robot.py:53），
+                               # 填 'follower' 会找不到标定 → is_calibrated=False → 要求重新标定。
+  # 显式钉住标定目录，不要靠 HF_LEROBOT_HOME（robots/config.py:27）：
+  #   ~/workspace/hf_cache/lerobot 下那份是 9-6 给冰球标的，当时夹爪夹着冰球拍、
+  #   标定时几乎不动，量出的行程只有 3 tick（2045→2048）。_normalize()
+  #   （motors_bus.py:846-858）会把读数 clamp 进这个区间，夹爪观测/动作就被量化成
+  #   0/33/100 三档——pick 任务的夹爪直接废掉，而且不报错，只输出垃圾动作。
+  #   9-16 这份夹爪是 1985→3500，正常开合，且与电机 EEPROM 逐位一致。用这份。
+  calibration_dir: ~/.cache/huggingface/lerobot/calibration/robots/so_follower
+  # max_relative_target 是策略瞎输出时唯一的软件层限幅，新 checkpoint 第一次上真机
+  # 强烈建议设一个小值，跑稳了再放大或去掉（不设会被 preflight 警告，但不拦断）
+  max_relative_target: 10
+
+  # key 必须和训练数据集的 observation.images.* 完全一致（冻结 VLM 对视角分布敏感）：
+  #   base_0_rgb        1280x720  Femto Bolt 彩色
+  #   left_wrist_0_rgb   640x480  Gemini 335 彩色
+  #   right_wrist_0_rgb  640x480  DSJ
+  # 分辨率也已和 meta/info.json 的 shape 对齐（720,1280,3 / 480,640,3）。
+  #
+  # 全部用 YUYV：本机 opencv 5.0.0 的 MJPG 解码会 segfault。
+  # Femto 彩色流没有 by-id 符号链接（USB 描述符里没序列号），只能用 by-path，
+  # 所以别动那根线的 USB 口；腕部两个用 by-id，换口不受影响。
+  cameras:
+    base_0_rgb:
+      type: opencv
+      index_or_path: /dev/v4l/by-path/pci-0000:80:14.0-usb-0:1.2.2:1.0-video-index0
+      width: 1280
+      height: 720
+      fps: 30
+      fourcc: YUYV
+      warmup_s: 3
+    left_wrist_0_rgb:
+      type: opencv
+      index_or_path: /dev/v4l/by-id/usb-Orbbec_R__Orbbec_Gemini_335_CP1Z8420005D-video-index0
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: YUYV
+      warmup_s: 3
+    right_wrist_0_rgb:
+      type: opencv
+      index_or_path: /dev/v4l/by-id/usb-DSJ-250318-J_DSJ-2062-309-video-index0
+      width: 640
+      height: 480
+      fps: 25
+      fourcc: YUYV
+      warmup_s: 3
+
+dataset:
+  # 带 policy 跑，name 部分必须以 eval_ 开头（lerobot 硬性约定，preflight 会拦）
+  repo_id: local/eval_pick_cube
+  root: ~/workspace/outputs/eval/pick_cube
+  single_task: "Pick up the blue cube and put it in the box"   # 训练数据集里用的同一句 prompt
+  push_to_hub: false
+
+rollout:
+  fps: 25              # 和训练数据集的 fps 对齐
+  episode_time_s: 30   # 单次 rollout 最长多少秒（右箭头可提前结束）
+  reset_time_s: 15     # 两次 rollout 之间留时间手动摆位
+  num_episodes: 5       # 想看几次 rollout
+
+display:
+  enable: true   # 本机有屏幕时打开，用 rerun 看实时画面
+
+extra_args: []

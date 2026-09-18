@@ -1,0 +1,50 @@
+# ── Python 缓存与字节码 ──────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# ── 构建 / 打包产物 ──────────────────────────────────────────
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# ── 测试 / 类型检查缓存 ──────────────────────────────────────
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ── 虚拟环境 ────────────────────────────────────────────────
+.venv/
+venv/
+env/
+
+# ── 训练 / 推理中间产物 ──────────────────────────────────────
+outputs/
+wandb/
+*.log
+checkpoints/
+last/
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.bin
+
+# ── 编辑器 / 本机配置 ────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store
+.claude/
+
+# ── 杂项 ────────────────────────────────────────────────────
+tmp/
+*.tmp
